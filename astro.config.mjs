@@ -10,7 +10,7 @@ export default defineConfig({
   site: process.env.SITE_URL || "https://eskridge.dev",
   output: "server",
   adapter: cloudflare({
-    persistState: browserTest ? { path: ".wrangler/e2e" } : true,
+    persistState: { path: browserTest ? ".wrangler/e2e" : ".wrangler/state" },
     inspectorPort: browserTest ? false : undefined,
   }),
   image: { layout: "constrained", responsiveStyles: true },

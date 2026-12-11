@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { readBuildOutput } from "@cloudflare/build-output-utils";
 import { parse } from "jsonc-parser";
 import {
   bun,
@@ -41,9 +42,31 @@ const config = parse(await readFile("wrangler.jsonc", "utf8"));
 if (!config.env[target].vars.TURNSTILE_SITE_KEY)
   throw new Error("Configure the environment's public TURNSTILE_SITE_KEY.");
 await bun(["run", "build"], {
-  CLOUDFLARE_ENV: target,
+  ESKRIDGE_DEPLOY_TARGET: target,
   SITE_URL: resources.siteUrl,
 });
+const artifact = await readBuildOutput(process.cwd());
+const output = artifact.workers.default.config;
+const bindings = output.env;
+if (
+  artifact.rootConfig.settings?.accountId !== resources.accountId ||
+  output.name !== resources.worker ||
+  bindings?.DB?.type !== "d1" ||
+  bindings.DB.id !== resources.databaseId ||
+  bindings?.MEDIA?.type !== "r2" ||
+  bindings.MEDIA.name !== resources.mediaBucket ||
+  bindings?.SESSION?.type !== "kv" ||
+  bindings.SESSION.id !== resources.sessionNamespaceId ||
+  bindings?.SITE_ENV?.type !== "text" ||
+  bindings.SITE_ENV.value !== target ||
+  bindings?.SITE_URL?.type !== "text" ||
+  bindings.SITE_URL.value !== resources.siteUrl
+)
+  throw new Error(
+    "Cloudflare build output does not match the pinned deployment target.",
+  );
+const deploy = ["run", "cf", "deploy", "--prebuilt", "--no-provision"];
+await bun([...deploy, "--dry-run"]);
 const report = await migrationReport(target, resources, "status");
 if (report.pending.length && report.knownApplied.length) {
   const backupPath = process.env.RECOVERY_MANIFEST;
@@ -98,7 +121,7 @@ if (report.knownApplied.length) {
       );
   }
 }
-await bun(["x", "wrangler", "deploy", "--env", target]);
+await bun(deploy);
 await migrationReport(target, resources, "check");
 const { subdomain } = await cfApi<{ subdomain: string }>(
   resources.accountId,

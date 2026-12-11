@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "astro dev --host 127.0.0.1",
     "build": "astro build",
-    "preview": "wrangler dev --persist-to .wrangler/state",
+    "preview": "astro preview --host 127.0.0.1",
     "typecheck": "astro check",
     "lint": "biome check .",
     "lint:ci": "biome ci . && prettier --check 'src/**/*.astro'",
@@ -32,11 +32,11 @@
   "dependencies": {
     "@astrojs/cloudflare": "15.0.0",
     "@astrojs/react": "7.1.10",
-    "@emdash-cms/cloudflare": "1.5.0",
-    "@fontsource-variable/inter": "5.3.0",
-    "@fontsource-variable/source-serif-4": "5.3.1",
+    "@emdash-cms/cloudflare": "1.7.1",
+    "@fontsource-variable/inter": "5.3.1",
+    "@fontsource-variable/source-serif-4": "5.3.2",
     "astro": "7.5.1",
-    "emdash": "1.5.0",
+    "emdash": "1.7.1",
     "picomatch": "4.0.7",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -46,14 +46,16 @@
     "@aws-sdk/client-s3": "3.1189.0",
     "@axe-core/playwright": "4.14.1",
     "@biomejs/biome": "2.6.10",
+    "@cloudflare/build-output-utils": "1.0.2",
     "@cloudflare/workers-types": "5.20261209.1",
     "@playwright/test": "1.66.0",
     "@types/bun": "1.4.5",
     "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "cf": "1.1.0",
     "jsonc-parser": "3.3.1",
-    "miniflare": "5.20261101.0-beta",
+    "miniflare": "5.20261208.1",
     "prettier": "3.10.2",
     "prettier-plugin-astro": "1.1.2",
     "typescript": "6.0.3",
@@ -66,14 +68,14 @@
     "workerd"
   ],
   "overrides": {
-    "@cloudflare/vite-plugin": "1.70.2",
-    "baseline-browser-mapping": "2.11.41",
+    "@cloudflare/vite-plugin": "2.0.3",
+    "baseline-browser-mapping": "2.11.44",
     "body-parser": "2.4.0",
     "browserslist": "4.29.6",
     "css-what": "8.1.0",
     "dompurify": "3.5.1",
     "js-yaml": "4.3.3",
-    "miniflare": "5.20261101.0-beta",
+    "miniflare": "5.20261208.1",
     "qs": "6.17.2",
     "sanitize-html": "2.18.2",
     "sharp": "0.35.6",
@@ -82,6 +84,6 @@
     "zod": "4.6.7"
   },
   "patchedDependencies": {
-    "emdash@1.5.0": "patches/emdash@1.5.0.patch"
+    "emdash@1.7.1": "patches/emdash@1.7.1.patch"
   }
 }

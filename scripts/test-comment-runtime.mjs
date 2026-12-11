@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { readBuildOutput } from "@cloudflare/build-output-utils";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
-import { unstable_getMiniflareWorkerOptions } from "wrangler";
 
 // Run after build and e2e. Only a disposable copy of the isolated browser
 // fixtures is writable. The owner's development/production data is never used.
@@ -11,18 +11,32 @@ const directory = await mkdtemp(join(tmpdir(), "eskridge-comment-runtime-"));
 let mf;
 try {
   await cp(".wrangler/e2e", directory, { recursive: true });
-  const { workerOptions, main, externalWorkers } =
-    unstable_getMiniflareWorkerOptions("dist/server/wrangler.json");
-  assert(main);
-  assert.equal(externalWorkers.length, 0);
+  const { workers } = await readBuildOutput(process.cwd());
+  assert.deepEqual(Object.keys(workers), ["default"]);
+  const { config, bundleDir, assetsDir } = workers.default;
+  assert(bundleDir && assetsDir && config.manifest);
+  assert.equal(config.env.SITE_ENV.value, "development");
+  const { mainModule, modules: manifestModules } = config.manifest;
   const modules = [
-    { type: "ESModule", path: main },
-    ...(await readdir(dirname(main), { recursive: true }))
-      .filter((path) => path.endsWith(".mjs") && path !== "entry.mjs")
-      .map((path) => ({ type: "ESModule", path: join(dirname(main), path) })),
+    { type: "ESModule", path: join(bundleDir, mainModule) },
+    ...Object.entries(manifestModules)
+      .filter(([path, module]) => path !== mainModule && module.type === "esm")
+      .map(([path]) => ({ type: "ESModule", path: join(bundleDir, path) })),
   ];
-  for (const { path } of modules) {
-    const code = await readFile(path, "utf8");
+  const workerOptions = {
+    compatibilityDate: config.compatibilityDate,
+    compatibilityFlags: config.compatibilityFlags,
+    d1Databases: { DB: config.env.DB.id },
+    r2Buckets: { MEDIA: config.env.MEDIA.name },
+    kvNamespaces: { SESSION: config.env.SESSION.id },
+    assets: {
+      binding: "ASSETS",
+      directory: assetsDir,
+      routerConfig: { has_user_worker: true },
+    },
+  };
+  for (const path of Object.keys(manifestModules)) {
+    const code = await readFile(join(bundleDir, path), "utf8");
     for (const sentinel of [
       "build-only-turnstile-sentinel",
       "build-only-emdash-turnstile-sentinel",
@@ -48,11 +62,9 @@ try {
         {
           ...workerOptions,
           name: "site",
-          modulesRules: undefined,
           modules,
-          modulesRoot: dirname(main),
+          modulesRoot: bundleDir,
           bindings: {
-            ...workerOptions.bindings,
             ...(process.env.EMDASH_ENCRYPTION_KEY
               ? { EMDASH_ENCRYPTION_KEY: process.env.EMDASH_ENCRYPTION_KEY }
               : {}),
@@ -136,6 +148,7 @@ try {
       }),
     });
   const health = await mf.dispatchFetch(`${origin}/health.json`);
+  assert.equal(health.status, 200, await health.clone().text());
   const healthState = await health.json();
   assert.equal(healthState.environment, "production");
   assert.equal(healthState.application, "emdash@1.5.0");
