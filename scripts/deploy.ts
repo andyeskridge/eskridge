@@ -77,6 +77,12 @@ if (report.pending.length && report.knownApplied.length) {
   const backup = JSON.parse(await readFile(backupPath, "utf8"));
   validateRecoveryManifest(backup, resources);
 }
+const mutationMarker = process.env.RELEASE_MUTATION_MARKER;
+const markMutation = async () => {
+  if (mutationMarker)
+    await writeFile(mutationMarker, "attempted\n", { mode: 0o600 });
+};
+if (report.pending.length) await markMutation();
 const applied = await migrationReport(target, resources, "apply");
 console.log(`Migrations applied: ${applied.executed.join(", ") || "none"}`);
 await migrationReport(target, resources, "check");
@@ -121,6 +127,7 @@ if (report.knownApplied.length) {
       );
   }
 }
+await markMutation();
 await bun(deploy);
 await migrationReport(target, resources, "check");
 const { subdomain } = await cfApi<{ subdomain: string }>(
@@ -150,7 +157,8 @@ if (
     `Deployment health check failed (HTTP ${health?.status ?? "unavailable"}); consult recovery runbook.`,
   );
 console.log(`${target} deployed and checked: ${resources.siteUrl}`);
-if (target === "production") await verifyLive(resources);
+if (target === "production")
+  await verifyLive(resources, Boolean(mutationMarker));
 await writeFile(
   `deployment/release-${target}.json`,
   JSON.stringify(

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { cfApi, type Resources } from "./cloudflare";
 
-export async function verifyLive(resources: Resources) {
+export async function verifyLive(resources: Resources, expectReadOnly = false) {
   const origin = resources.siteUrl;
   for (const path of ["/", "/writing"]) {
     const response = await fetch(`${origin}${path}`, {
@@ -22,7 +22,12 @@ export async function verifyLive(resources: Resources) {
   };
   assert.equal(health.application, "emdash@1.5.0");
   assert.equal(health.environment, "production");
-  assert.equal(health.readOnly, false);
+  assert.equal(health.readOnly, expectReadOnly);
+  // During a migration window writes are intentionally rejected before CAPTCHA.
+  if (expectReadOnly) {
+    console.log("New production Worker routes and read-only health verified.");
+    return;
+  }
 
   const query = async (sql: string, params: string[] = []) =>
     (

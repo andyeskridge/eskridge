@@ -3,16 +3,16 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Check existing access, or snapshot a read-only site
+        description: Check access, snapshot a paused site, or perform the guarded release
         type: choice
-        options: [access-check, snapshot]
+        options: [access-check, snapshot, release]
         default: access-check
       release_run_id:
-        description: Successful production Deploy EmDash run ID (snapshot only)
+        description: Successful production Deploy EmDash run ID for the currently deployed code
         type: string
         required: false
       worker_version:
-        description: Full serving Worker version ID after writes are paused (snapshot only)
+        description: Full serving Worker version ID (after pause for snapshot, before pause for release)
         type: string
         required: false
       key_escrow_verified:
@@ -53,16 +53,17 @@ jobs:
           EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
         run: bun scripts/backup-access.ts
       - name: Stage the verified deployed application
-        if: inputs.mode == 'snapshot'
+        if: inputs.mode == 'snapshot' || inputs.mode == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_RUN_ID: ${{ inputs.release_run_id }}
           WORKER_VERSION: ${{ inputs.worker_version }}
           KEY_ESCROW_VERIFIED: ${{ inputs.key_escrow_verified }}
+          MODE: ${{ inputs.mode }}
           AGE_RECIPIENT: ${{ vars.EMDASH_BACKUP_AGE_RECIPIENT }}
         run: |
           set -euo pipefail
-          [[ "$KEY_ESCROW_VERIFIED" == true ]] || { echo "Matching production escrow has not been verified." >&2; exit 1; }
+          [[ "$MODE" == release || "$KEY_ESCROW_VERIFIED" == true ]] || { echo "Matching production escrow has not been verified." >&2; exit 1; }
           [[ "$RELEASE_RUN_ID" =~ ^[0-9]+$ ]]
           [[ "$WORKER_VERSION" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
           [[ "$AGE_RECIPIENT" =~ ^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$ ]]
@@ -70,7 +71,7 @@ jobs:
           work="$RUNNER_TEMP/emdash-release"
           mkdir "$work"
           run_data="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID")"
-          source_commit="$(jq -er 'select(.path==".github/workflows/deploy.yml" and .head_branch=="main" and .conclusion=="success") | .head_sha' <<<"$run_data")"
+          source_commit="$(jq -er 'select((.path==".github/workflows/deploy.yml" or .path==".github/workflows/backup.yml") and .head_branch=="main" and .conclusion=="success") | .head_sha' <<<"$run_data")"
           [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$source_commit" HEAD
           gh run download "$RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name deployment-record --dir "$work"
@@ -82,12 +83,30 @@ jobs:
           bun install --frozen-lockfile
           bun run build
       - name: Install archive encryption tool
-        if: inputs.mode == 'snapshot'
+        if: inputs.mode == 'snapshot' || inputs.mode == 'release'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends age
+      - name: Start the authorized read-only window and install the replacement key
+        id: window
+        if: inputs.mode == 'release'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_D1_DATABASE_ID: ${{ vars.EMDASH_D1_DATABASE_ID }}
+          EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
+          ESCROW_KEY: ${{ secrets.EMDASH_BACKUP_ESCROW_KEY }}
+          EXPECTED_WORKER_VERSION: ${{ inputs.worker_version }}
+          AGE_RECIPIENT: ${{ vars.EMDASH_BACKUP_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          age --encrypt --recipient "$AGE_RECIPIENT" </dev/null >/dev/null
+          umask 077
+          mkdir "$RUNNER_TEMP/emdash-private-window"
+          export WINDOW_MARKER="$RUNNER_TEMP/emdash-private-window/write-pause"
+          bun scripts/release-window.ts start
       - name: Capture and encrypt the snapshot
-        if: inputs.mode == 'snapshot'
+        if: inputs.mode == 'snapshot' || inputs.mode == 'release'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -95,15 +114,20 @@ jobs:
           EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
           ESCROW_KEY: ${{ secrets.EMDASH_BACKUP_ESCROW_KEY }}
           AGE_RECIPIENT: ${{ vars.EMDASH_BACKUP_AGE_RECIPIENT }}
-          BACKUP_WORKER_VERSION: ${{ inputs.worker_version }}
+          BACKUP_WORKER_VERSION: ${{ inputs.mode == 'release' && steps.window.outputs.worker_version || inputs.worker_version }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           umask 077
           key_pattern='^emdash_enc_v1_[A-Za-z0-9_-]{43}(,[[:blank:]]*emdash_enc_v1_[A-Za-z0-9_-]{43})*$'
           [[ "$ESCROW_KEY" =~ $key_pattern ]] || { echo "Missing or invalid EmDash escrow format in the production environment." >&2; exit 1; }
           age --encrypt --recipient "$AGE_RECIPIENT" </dev/null >/dev/null
-          work="$(mktemp -d "$RUNNER_TEMP/emdash-private.XXXXXX")"
-          trap 'rm -rf -- "$work"' EXIT
+          if [[ "$MODE" == release ]]; then
+            work="$RUNNER_TEMP/emdash-private-window"
+          else
+            work="$(mktemp -d "$RUNNER_TEMP/emdash-private.XXXXXX")"
+            trap 'rm -rf -- "$work"' EXIT
+          fi
           printf '%s\n' "$ESCROW_KEY" >"$work/key"
           unset ESCROW_KEY
           export BACKUP_SOURCE_DIRECTORY="$RUNNER_TEMP/emdash-release/source"
@@ -118,7 +142,7 @@ jobs:
           tar -C "$BACKUP_DIRECTORY" -czf - . |
             age --encrypt --recipient "$AGE_RECIPIENT" --output "$RUNNER_TEMP/emdash-production-backup.tar.gz.age"
       - name: Upload ciphertext only
-        if: inputs.mode == 'snapshot'
+        if: inputs.mode == 'snapshot' || inputs.mode == 'release'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: emdash-production-backup-encrypted
@@ -126,3 +150,43 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Deploy only after the encrypted archive was uploaded
+        id: deployment
+        if: inputs.mode == 'release'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_D1_DATABASE_ID: ${{ vars.EMDASH_D1_DATABASE_ID }}
+          EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          export RECOVERY_MANIFEST="$RUNNER_TEMP/emdash-private-window/snapshot/manifest.json"
+          test -s "$RECOVERY_MANIFEST"
+          export RELEASE_MUTATION_MARKER="$RUNNER_TEMP/emdash-private-window/deployment-attempt"
+          bun scripts/deploy.ts production
+          touch "$RUNNER_TEMP/emdash-private-window/deployment-verified"
+      - name: Resume writes when no migration ran or the deployment was verified
+        if: always() && inputs.mode == 'release'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_D1_DATABASE_ID: ${{ vars.EMDASH_D1_DATABASE_ID }}
+          EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/emdash-private-window"
+          trap 'rm -rf -- "$work"' EXIT
+          if [[ ! -f "$work/write-pause" ]]; then exit 0; fi
+          if [[ -f "$work/deployment-attempt" && ! -f "$work/deployment-verified" ]]; then
+            echo "Deployment was not verified after a possible database migration. Leave writes paused and inspect the encrypted recovery snapshot before resuming." >&2
+            exit 1
+          fi
+          if [[ -f "$work/deployment-verified" ]]; then export VERIFY_RELEASE=1; fi
+          bun scripts/release-window.ts resume
+      - name: Record the new release
+        if: success() && inputs.mode == 'release'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: deployment-record
+          path: deployment/release-production.json
+          if-no-files-found: error
