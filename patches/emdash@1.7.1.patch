@@ -1,8 +1,8 @@
-diff --git a/dist/hook-result-CO4E3zDv.mjs b/dist/hook-result-CO4E3zDv.mjs
-index 83cff4aec98131afc14737ae52fe918852ed8e14..5f3488c50029703163349b8687c636e09686ceaa 100644
---- a/dist/hook-result-CO4E3zDv.mjs
-+++ b/dist/hook-result-CO4E3zDv.mjs
-@@ -141,7 +141,7 @@ function applyReferenceDiff(baseline, staged, live) {
+diff --git a/dist/hook-result-DTkU62rA.mjs b/dist/hook-result-DTkU62rA.mjs
+index 85d51ea..fb87310 100755
+--- a/dist/hook-result-DTkU62rA.mjs
++++ b/dist/hook-result-DTkU62rA.mjs
+@@ -143,7 +143,7 @@ function applyReferenceDiff(baseline, staged, live) {
  async function recordPublishedReferences(db, collection, revisionId, entryGroup) {
  	const selection = await liveReferenceSelection(db, collection, entryGroup);
  	if (Object.keys(selection).length === 0) return;
@@ -11,23 +11,23 @@ index 83cff4aec98131afc14737ae52fe918852ed8e14..5f3488c50029703163349b8687c636e0
  }
  /**
  * Promote a staged selection to live links.
-diff --git a/dist/public-submission-ui3pFYtq.mjs b/dist/public-submission-ui3pFYtq.mjs
-index e04236159a8e58ac022b742286a70fda92485489..63920e153bdcba534b77cf95894a27aa6080cf67 100644
---- a/dist/public-submission-ui3pFYtq.mjs
-+++ b/dist/public-submission-ui3pFYtq.mjs
-@@ -146,7 +146,7 @@ async function submitPublicComment(runtime, collection, contentId, request, user
+diff --git a/dist/public-submission-yfgNMvYQ.mjs b/dist/public-submission-yfgNMvYQ.mjs
+index c1c526b..fd29db8 100755
+--- a/dist/public-submission-yfgNMvYQ.mjs
++++ b/dist/public-submission-yfgNMvYQ.mjs
+@@ -145,7 +145,7 @@ async function submitPublicComment(runtime, collection, contentId, request, user
  		const meta = extractRequestMeta(request, runtime.config);
- 		const { getTurnstileSecretKey, verifyTurnstileToken } = await import("./turnstile-B6zM50Mh.mjs");
+ 		const { getTurnstileSecretKey, verifyTurnstileToken } = await import("./turnstile-CUyPXj_R.mjs");
  		const turnstileSecretKey = getTurnstileSecretKey();
 -		if (turnstileSecretKey && !await verifyTurnstileToken(body.turnstileToken, turnstileSecretKey, meta.ip)) return apiError("TURNSTILE_FAILED", "CAPTCHA verification failed", 403);
 +		if (turnstileSecretKey && !await verifyTurnstileToken(body.turnstileToken, turnstileSecretKey, new URL(request.url).hostname, meta.ip)) return apiError("TURNSTILE_FAILED", "CAPTCHA verification failed", 403);
  		const { ipSalt } = await resolveSecretsCached(runtime.db);
  		const ipHash = meta.ip ? await hashIp(meta.ip, ipSalt) : "unknown";
  		if (!(await checkRateLimit(runtime.db, ipHash, "comments/submit", ipHash === "unknown" ? 20 : 5, 600)).allowed) {
-diff --git a/dist/turnstile-B6zM50Mh.mjs b/dist/turnstile-B6zM50Mh.mjs
-index bb5b4be47c321bbc4ceba0af86a88310b9382862..2aafc1fce1ba8abf71594986ed6374da6aebab69 100644
---- a/dist/turnstile-B6zM50Mh.mjs
-+++ b/dist/turnstile-B6zM50Mh.mjs
+diff --git a/dist/turnstile-CUyPXj_R.mjs b/dist/turnstile-CUyPXj_R.mjs
+index 90d56f9..8e8b213 100755
+--- a/dist/turnstile-CUyPXj_R.mjs
++++ b/dist/turnstile-CUyPXj_R.mjs
 @@ -31,22 +31,23 @@ function getTurnstileSecretKey() {
  * transport error all return `false` — when the operator has configured a
  * secret, an unverifiable submission must not be persisted.
@@ -58,7 +58,7 @@ index bb5b4be47c321bbc4ceba0af86a88310b9382862..2aafc1fce1ba8abf71594986ed6374da
  		console.error("[comments] Turnstile siteverify request failed:", error instanceof Error ? error.message : error);
  		return false;
 diff --git a/src/api/handlers/staged-references.ts b/src/api/handlers/staged-references.ts
-index dc25977cceb528603cfdf5544ab0a1cfa04ee28d..a8f8ebecb4c1f3f3eb6633afb7e9320bdaf3d344 100644
+index dc25977..a8f8ebe 100755
 --- a/src/api/handlers/staged-references.ts
 +++ b/src/api/handlers/staged-references.ts
 @@ -5,6 +5,7 @@ import { RevisionRepository } from "../../database/repositories/revision.js";
@@ -79,10 +79,10 @@ index dc25977cceb528603cfdf5544ab0a1cfa04ee28d..a8f8ebecb4c1f3f3eb6633afb7e9320b
  
  /**
 diff --git a/src/comments/public-submission.ts b/src/comments/public-submission.ts
-index d3df722b05a9b7166dbc2c9f6e6aa1f5c3af446d..145c11f00f5477ee0fbfa4ce93e909fd806fecae 100644
+index b84aa50..106a0af 100755
 --- a/src/comments/public-submission.ts
 +++ b/src/comments/public-submission.ts
-@@ -111,7 +111,7 @@ export async function submitPublicComment(
+@@ -110,7 +110,7 @@ export async function submitPublicComment(
  		const turnstileSecretKey = getTurnstileSecretKey();
  		if (
  			turnstileSecretKey &&
@@ -92,7 +92,7 @@ index d3df722b05a9b7166dbc2c9f6e6aa1f5c3af446d..145c11f00f5477ee0fbfa4ce93e909fd
  			return apiError("TURNSTILE_FAILED", "CAPTCHA verification failed", 403);
  		}
 diff --git a/src/comments/turnstile.ts b/src/comments/turnstile.ts
-index 67fc3744f6360985ac7c77a57ddc10feed38ec80..d771149d5eaf8ea8da8c513ab8ea8a4586d22df5 100644
+index 67fc374..d771149 100755
 --- a/src/comments/turnstile.ts
 +++ b/src/comments/turnstile.ts
 @@ -36,9 +36,10 @@ export function getTurnstileSecretKey(): string {
