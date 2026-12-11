@@ -28,3 +28,5 @@ output/
 .playwright-cli/
 .recovery/
 deployment/release-*.json
+
+.cloudflare/

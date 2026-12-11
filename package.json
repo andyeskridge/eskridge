@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "astro dev --host 127.0.0.1",
     "build": "astro build",
-    "preview": "wrangler dev --persist-to .wrangler/state",
+    "preview": "astro preview --host 127.0.0.1",
     "typecheck": "astro check",
     "lint": "biome check .",
     "lint:ci": "biome ci . && prettier --check 'src/**/*.astro'",
@@ -30,7 +30,7 @@
     "test:runtime": "node scripts/test-comment-runtime.mjs"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "14.4.11",
+    "@astrojs/cloudflare": "15.0.0",
     "@astrojs/react": "7.1.10",
     "@emdash-cms/cloudflare": "1.7.1",
     "@fontsource-variable/inter": "5.3.1",
@@ -46,12 +46,14 @@
     "@aws-sdk/client-s3": "3.1189.0",
     "@axe-core/playwright": "4.14.1",
     "@biomejs/biome": "2.6.10",
+    "@cloudflare/build-output-utils": "1.0.2",
     "@cloudflare/workers-types": "5.20261209.1",
     "@playwright/test": "1.66.0",
     "@types/bun": "1.4.5",
     "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "cf": "1.1.0",
     "jsonc-parser": "3.3.1",
     "miniflare": "5.20261208.1",
     "prettier": "3.10.2",
@@ -66,7 +68,7 @@
     "workerd"
   ],
   "overrides": {
-    "@cloudflare/vite-plugin": "1.72.2",
+    "@cloudflare/vite-plugin": "2.0.3",
     "baseline-browser-mapping": "2.11.44",
     "body-parser": "2.4.0",
     "browserslist": "4.29.6",
