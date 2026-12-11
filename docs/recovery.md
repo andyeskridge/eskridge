@@ -27,3 +27,36 @@ The September 29, 2026 launch switched `eskridge.dev` from `eskridge` to `eskrid
 The launch recovery rehearsal matched every application table's row count, passed D1 quick/foreign-key checks and rendered the restored Home, About, article, project and RSS in an isolated read-only, noindex Worker. Production media was empty. This verifies recovery of the launch state; recovery of uploaded media and owner authentication on a recovery domain still need their own rehearsal. The private SQL/key/application snapshot remains in ignored `.recovery`; it must also be retained in encrypted off-machine storage.
 
 For an EmDash upgrade with compatible schemas, deploy the recorded prior Worker version and verify it checks the database successfully. If the prior application cannot use the upgraded schema, restore the complete pre-upgrade SQL/media/key snapshot into isolated replacement resources, bind the matching application, verify it, then switch traffic. Do not attempt a code-only rollback across incompatible schema versions or restore production in place without first proving the recovery copy.
+
+## GitHub Actions snapshot using the existing deployment token
+
+The **Encrypted EmDash backup** workflow is manual, runs only from `main`
+through the production environment, and shares the deployment concurrency lock.
+Start with **access-check** while the site is writable. It tests whether the
+existing token can read the Worker, query the pinned D1 database and verify
+the pinned R2 media bucket is empty. This mode does not export data. If the
+token cannot list R2, or there are media objects, stop and use the full local
+S3-compatible backup above. An access error is never treated as an empty bucket.
+
+Before **snapshot**, separately verify that the production key escrow matches
+the live Worker. Keep the recovery identity offline and set only its public
+age recipient in the production environment variable
+`EMDASH_BACKUP_AGE_RECIPIENT`. Provide the verified matching EmDash key via
+the production environment secret `EMDASH_BACKUP_ESCROW_KEY`, never a workflow
+input, file in the repository, or log. An unrelated replacement key does not
+restore existing encrypted settings.
+
+Pause writes as described above, verify read-only health, and record the full
+Worker version ID that now serves 100% of traffic. Dispatch **snapshot** with
+that version, the successful production Deploy EmDash run ID matching the
+serving application, and the escrow verification checked. The workflow verifies
+the release artifact and builds its clean source commit, then rechecks the
+serving version, read-only health, and empty media bucket around the capture.
+It does not change Cloudflare settings, apply migrations, or deploy.
+
+Only the age-encrypted archive is uploaded, for seven days. Download it,
+decrypt it on a private machine, and verify its manifest and checksums before
+using the existing migration procedure. Keep the encrypted archive and
+decryption identity in separate protected locations. Remove the temporary
+GitHub environment escrow copy when no longer needed. If capture fails before
+any migrations, clear the write pause rather than leaving the site read-only.
