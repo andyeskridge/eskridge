@@ -52,11 +52,29 @@ that version, the successful production Deploy EmDash run ID matching the
 serving application, and the escrow verification checked. The workflow verifies
 the release artifact and builds its clean source commit, then rechecks the
 serving version, read-only health, and empty media bucket around the capture.
-It does not change Cloudflare settings, apply migrations, or deploy.
+Snapshot mode does not change Cloudflare settings, apply migrations, or deploy.
 
-Only the age-encrypted archive is uploaded, for seven days. Download it,
+The age-encrypted archive goes to the separate private Standard R2 bucket
+`eskridge-emdash-private-recovery`, not a public repository artifact. The
+workflow verifies there are no public endpoints and checks the encrypted
+object by reading it back. Download it,
 decrypt it on a private machine, and verify its manifest and checksums before
 using the existing migration procedure. Keep the encrypted archive and
 decryption identity in separate protected locations. Remove the temporary
 GitHub environment escrow copy when no longer needed. If capture fails before
 any migrations, clear the write pause rather than leaving the site read-only.
+
+When the old escrow is lost and production has **no encrypted plugin settings**,
+the separately authorized **release** mode can install a replacement and deploy.
+Use the full serving version from access-check, the matching successful release
+run ID, the replacement key as the temporary production environment escrow
+secret, and a previously tested age recipient. Run development and CI checks
+before dispatch. The job only pauses writes after validating the release
+source, key format, pinned resources, writable health, empty R2, and zero
+encrypted settings. It checks for encrypted settings again after the pause,
+installs the replacement key, and writes a verified encrypted snapshot to private R2 before invoking
+the normal migration guard. It resumes writes before the final live validation
+only if the new Worker already passed the read-only smoke checks. Failures
+before any migration or deploy attempt restore writes on the original site.
+After a possible migration or deployment failure, inspect the backup and the
+migration state before deciding whether to resume. Never rerun blindly.
