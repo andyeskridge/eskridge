@@ -87,6 +87,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends age
+      - name: Verify private recovery storage before any write pause
+        if: inputs.mode == 'snapshot' || inputs.mode == 'release'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_D1_DATABASE_ID: ${{ vars.EMDASH_D1_DATABASE_ID }}
+          EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
+        run: bun scripts/recovery-storage.ts prepare
       - name: Start the authorized read-only window and install the replacement key
         id: window
         if: inputs.mode == 'release'
@@ -141,16 +149,15 @@ jobs:
           jq -e '.complete == true and .keyEscrowVerified == true' "$BACKUP_DIRECTORY/manifest.json" >/dev/null
           tar -C "$BACKUP_DIRECTORY" -czf - . |
             age --encrypt --recipient "$AGE_RECIPIENT" --output "$RUNNER_TEMP/emdash-production-backup.tar.gz.age"
-      - name: Upload ciphertext only
+      - name: Store ciphertext only in private R2 and verify read-back
         if: inputs.mode == 'snapshot' || inputs.mode == 'release'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: emdash-production-backup-encrypted
-          path: ${{ runner.temp }}/emdash-production-backup.tar.gz.age
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-      - name: Deploy only after the encrypted archive was uploaded
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_D1_DATABASE_ID: ${{ vars.EMDASH_D1_DATABASE_ID }}
+          EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
+        run: bun scripts/recovery-storage.ts store "$RUNNER_TEMP/emdash-production-backup.tar.gz.age"
+      - name: Deploy only after the encrypted archive was stored privately
         id: deployment
         if: inputs.mode == 'release'
         env:
