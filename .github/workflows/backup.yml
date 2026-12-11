@@ -1,0 +1,128 @@
+name: Encrypted EmDash backup
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Check existing access, or snapshot a read-only site
+        type: choice
+        options: [access-check, snapshot]
+        default: access-check
+      release_run_id:
+        description: Successful production Deploy EmDash run ID (snapshot only)
+        type: string
+        required: false
+      worker_version:
+        description: Full serving Worker version ID after writes are paused (snapshot only)
+        type: string
+        required: false
+      key_escrow_verified:
+        description: Confirm the escrow key matches the paused Worker (snapshot only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    concurrency:
+      group: emdash-d1-production-${{ vars.EMDASH_D1_DATABASE_ID }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26.15.0
+      - run: bun install --frozen-lockfile
+      - name: Check existing credential without exporting data
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_D1_DATABASE_ID: ${{ vars.EMDASH_D1_DATABASE_ID }}
+          EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
+        run: bun scripts/backup-access.ts
+      - name: Stage the verified deployed application
+        if: inputs.mode == 'snapshot'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          WORKER_VERSION: ${{ inputs.worker_version }}
+          KEY_ESCROW_VERIFIED: ${{ inputs.key_escrow_verified }}
+          AGE_RECIPIENT: ${{ vars.EMDASH_BACKUP_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          [[ "$KEY_ESCROW_VERIFIED" == true ]] || { echo "Matching production escrow has not been verified." >&2; exit 1; }
+          [[ "$RELEASE_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$WORKER_VERSION" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+          [[ "$AGE_RECIPIENT" =~ ^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$ ]]
+          umask 077
+          work="$RUNNER_TEMP/emdash-release"
+          mkdir "$work"
+          run_data="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID")"
+          source_commit="$(jq -er 'select(.path==".github/workflows/deploy.yml" and .head_branch=="main" and .conclusion=="success") | .head_sha' <<<"$run_data")"
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$source_commit" HEAD
+          gh run download "$RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name deployment-record --dir "$work"
+          jq -e --arg commit "$source_commit" '.commit==$commit' "$work/release-production.json" >/dev/null
+          git worktree add --detach "$work/source" "$source_commit"
+          install -m 600 "$work/release-production.json" "$work/source/deployment/release-production.json"
+          cd "$work/source"
+          unset GH_TOKEN
+          bun install --frozen-lockfile
+          bun run build
+      - name: Install archive encryption tool
+        if: inputs.mode == 'snapshot'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+      - name: Capture and encrypt the snapshot
+        if: inputs.mode == 'snapshot'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_D1_DATABASE_ID: ${{ vars.EMDASH_D1_DATABASE_ID }}
+          EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
+          ESCROW_KEY: ${{ secrets.EMDASH_BACKUP_ESCROW_KEY }}
+          AGE_RECIPIENT: ${{ vars.EMDASH_BACKUP_AGE_RECIPIENT }}
+          BACKUP_WORKER_VERSION: ${{ inputs.worker_version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key_pattern='^emdash_enc_v1_[A-Za-z0-9_-]{43}(,[[:blank:]]*emdash_enc_v1_[A-Za-z0-9_-]{43})*$'
+          [[ "$ESCROW_KEY" =~ $key_pattern ]] || { echo "Missing or invalid EmDash escrow format in the production environment." >&2; exit 1; }
+          age --encrypt --recipient "$AGE_RECIPIENT" </dev/null >/dev/null
+          work="$(mktemp -d "$RUNNER_TEMP/emdash-private.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$ESCROW_KEY" >"$work/key"
+          unset ESCROW_KEY
+          export BACKUP_SOURCE_DIRECTORY="$RUNNER_TEMP/emdash-release/source"
+          export BACKUP_DIRECTORY="$work/snapshot"
+          export ENCRYPTION_KEY_FILE="$work/key"
+          export KEY_ESCROW_VERIFIED=1 BACKUP_VERIFY_EMPTY_R2=1
+          if ! bun scripts/backup.ts production >"$work/backup.log" 2>&1; then
+            echo "Backup failed closed; no snapshot artifact was uploaded. Confirm the Worker is read-only, matches the pinned version, and R2 remains empty." >&2
+            exit 1
+          fi
+          jq -e '.complete == true and .keyEscrowVerified == true' "$BACKUP_DIRECTORY/manifest.json" >/dev/null
+          tar -C "$BACKUP_DIRECTORY" -czf - . |
+            age --encrypt --recipient "$AGE_RECIPIENT" --output "$RUNNER_TEMP/emdash-production-backup.tar.gz.age"
+      - name: Upload ciphertext only
+        if: inputs.mode == 'snapshot'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: emdash-production-backup-encrypted
+          path: ${{ runner.temp }}/emdash-production-backup.tar.gz.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
