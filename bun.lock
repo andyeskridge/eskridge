@@ -42,6 +42,9 @@
     "@biomejs/biome",
     "workerd",
   ],
+  "patchedDependencies": {
+    "emdash@1.7.1": "patches/emdash@1.7.1.patch",
+  },
   "overrides": {
     "@cloudflare/vite-plugin": "1.70.2",
     "baseline-browser-mapping": "2.11.41",
