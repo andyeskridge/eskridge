@@ -1,0 +1,123 @@
+diff --git a/dist/hook-result-BEjUpDbZ.mjs b/dist/hook-result-BEjUpDbZ.mjs
+index 92db96f..21cbb84 100644
+--- a/dist/hook-result-BEjUpDbZ.mjs
++++ b/dist/hook-result-BEjUpDbZ.mjs
+@@ -147,7 +147,7 @@ function applyReferenceDiff(baseline, staged, live) {
+ async function recordPublishedReferences(db, collection, revisionId, entryGroup) {
+ 	const selection = await liveReferenceSelection(db, collection, entryGroup);
+ 	if (Object.keys(selection).length === 0) return;
+-	await new RevisionRepository(db).mergeData(revisionId, { [STAGED_REFERENCES_KEY]: selection });
++	await new RevisionRepository(db).mergeData(revisionId, { [STAGED_REFERENCES_KEY]: selection, [STAGED_REFERENCES_BASELINE_KEY]: selection });
+ }
+ /**
+ * Promote a staged selection to live links.
+diff --git a/dist/public-submission-J9xknqJz.mjs b/dist/public-submission-J9xknqJz.mjs
+index b356ffc..07e7ee1 100644
+--- a/dist/public-submission-J9xknqJz.mjs
++++ b/dist/public-submission-J9xknqJz.mjs
+@@ -146,7 +146,7 @@ async function submitPublicComment(runtime, collection, contentId, request, user
+ 		const meta = extractRequestMeta(request, runtime.config);
+ 		const { getTurnstileSecretKey, verifyTurnstileToken } = await import("./turnstile-AuCyF4f6.mjs");
+ 		const turnstileSecretKey = getTurnstileSecretKey();
+-		if (turnstileSecretKey && !await verifyTurnstileToken(body.turnstileToken, turnstileSecretKey, meta.ip)) return apiError("TURNSTILE_FAILED", "CAPTCHA verification failed", 403);
++		if (turnstileSecretKey && !await verifyTurnstileToken(body.turnstileToken, turnstileSecretKey, new URL(request.url).hostname, meta.ip)) return apiError("TURNSTILE_FAILED", "CAPTCHA verification failed", 403);
+ 		const { ipSalt } = await resolveSecretsCached(runtime.db);
+ 		const ipHash = meta.ip ? await hashIp(meta.ip, ipSalt) : "unknown";
+ 		if (!(await checkRateLimit(runtime.db, ipHash, "comments/submit", ipHash === "unknown" ? 20 : 5, 600)).allowed) {
+diff --git a/dist/turnstile-AuCyF4f6.mjs b/dist/turnstile-AuCyF4f6.mjs
+index 644cddf..f41a27a 100644
+--- a/dist/turnstile-AuCyF4f6.mjs
++++ b/dist/turnstile-AuCyF4f6.mjs
+@@ -34,22 +34,23 @@ function getTurnstileSecretKey() {
+ * transport error all return `false` — when the operator has configured a
+ * secret, an unverifiable submission must not be persisted.
+ */
+-async function verifyTurnstileToken(token, secretKey, remoteIp) {
+-	if (!token) return false;
++async function verifyTurnstileToken(token, secretKey, expectedHostname, remoteIp) {
++	if (!token || !secretKey || !expectedHostname) return false;
+ 	const body = {
+ 		secret: secretKey,
+ 		response: token
+ 	};
+ 	if (remoteIp) body.remoteip = remoteIp;
+ 	try {
+-		const data = await (await siteverifyFetch(SITEVERIFY_URL, {
++		const res = await siteverifyFetch(SITEVERIFY_URL, {
+ 			method: "POST",
+ 			headers: { "Content-Type": "application/json" },
+ 			body: JSON.stringify(body),
+ 			signal: AbortSignal.timeout(1e4)
+-		})).json();
++		});
++		const data = await res.json();
+ 		if (!data.success) console.warn("[comments] Turnstile verification failed:", data["error-codes"] ?? []);
+-		return data.success === true;
++		return res.ok && data.success === true && data.hostname === expectedHostname && data.action === "comment";
+ 	} catch (error) {
+ 		console.error("[comments] Turnstile siteverify request failed:", error instanceof Error ? error.message : error);
+ 		return false;
+diff --git a/src/api/handlers/staged-references.ts b/src/api/handlers/staged-references.ts
+index dc25977..a8f8ebe 100644
+--- a/src/api/handlers/staged-references.ts
++++ b/src/api/handlers/staged-references.ts
+@@ -5,6 +5,7 @@ import { RevisionRepository } from "../../database/repositories/revision.js";
+ import type { Database } from "../../database/types.js";
+ import {
+ 	STAGED_REFERENCES_KEY,
++	STAGED_REFERENCES_BASELINE_KEY,
+ 	type StagedReferenceBaselines,
+ 	type StagedReferences,
+ } from "../../references/staged.js";
+@@ -172,7 +173,7 @@ export async function recordPublishedReferences(
+ ): Promise<void> {
+ 	const selection = await liveReferenceSelection(db, collection, entryGroup);
+ 	if (Object.keys(selection).length === 0) return;
+-	await new RevisionRepository(db).mergeData(revisionId, { [STAGED_REFERENCES_KEY]: selection });
++	await new RevisionRepository(db).mergeData(revisionId, { [STAGED_REFERENCES_KEY]: selection, [STAGED_REFERENCES_BASELINE_KEY]: selection });
+ }
+ 
+ /**
+diff --git a/src/comments/public-submission.ts b/src/comments/public-submission.ts
+index e1cdc1e..fc9c685 100644
+--- a/src/comments/public-submission.ts
++++ b/src/comments/public-submission.ts
+@@ -111,7 +111,7 @@ export async function submitPublicComment(
+ 		const turnstileSecretKey = getTurnstileSecretKey();
+ 		if (
+ 			turnstileSecretKey &&
+-			!(await verifyTurnstileToken(body.turnstileToken, turnstileSecretKey, meta.ip))
++			!(await verifyTurnstileToken(body.turnstileToken, turnstileSecretKey, new URL(request.url).hostname, meta.ip))
+ 		) {
+ 			return apiError("TURNSTILE_FAILED", "CAPTCHA verification failed", 403);
+ 		}
+diff --git a/src/comments/turnstile.ts b/src/comments/turnstile.ts
+index f0e134c..9c1ca80 100644
+--- a/src/comments/turnstile.ts
++++ b/src/comments/turnstile.ts
+@@ -39,9 +39,10 @@ export function getTurnstileSecretKey(): string {
+ export async function verifyTurnstileToken(
+ 	token: string | undefined,
+ 	secretKey: string,
++	expectedHostname: string,
+ 	remoteIp?: string | null,
+ ): Promise<boolean> {
+-	if (!token) return false;
++	if (!token || !secretKey || !expectedHostname) return false;
+ 
+ 	const body: Record<string, string> = { secret: secretKey, response: token };
+ 	if (remoteIp) {
+@@ -57,11 +58,11 @@ export async function verifyTurnstileToken(
+ 			// the comment POST would hang until the runtime kills it
+ 			signal: AbortSignal.timeout(10_000),
+ 		});
+-		const data: { success?: boolean; "error-codes"?: string[] } = await res.json();
++		const data: { success?: boolean; hostname?: string; action?: string; "error-codes"?: string[] } = await res.json();
+ 		if (!data.success) {
+ 			console.warn("[comments] Turnstile verification failed:", data["error-codes"] ?? []);
+ 		}
+-		return data.success === true;
++		return res.ok && data.success === true && data.hostname === expectedHostname && data.action === "comment";
+ 	} catch (error) {
+ 		console.error(
+ 			"[comments] Turnstile siteverify request failed:",
