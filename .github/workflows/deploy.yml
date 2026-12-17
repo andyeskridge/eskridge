@@ -9,6 +9,10 @@ on:
         type: choice
         options: [staging, production]
         default: staging
+      recovery_upload:
+        description: Verified failed release run ID for the one-time approved upload
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -29,6 +33,8 @@ jobs:
       EMDASH_D1_TARGET_FINGERPRINT: ${{ vars.EMDASH_D1_TARGET_FINGERPRINT }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: 1.4.5
@@ -37,7 +43,31 @@ jobs:
           node-version: 26.15.0
       - run: bun install --frozen-lockfile
       - name: Migrate, deploy and verify
+        if: inputs.recovery_upload == ''
         run: bun scripts/deploy.ts '${{ inputs.target || 'production' }}'
+      - name: Recover the approved production upload, then resume writes
+        if: inputs.recovery_upload != ''
+        env:
+          EMDASH_RECOVERY_UPLOAD: ${{ inputs.recovery_upload }}
+          RELEASE_EXPECTED_SOURCE: 695ee9fdc7a6b2228db4f32742cefd24ba9b3c02
+          RELEASE_TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          [[ "$EMDASH_RECOVERY_UPLOAD" == 49977202963 && "$RELEASE_TARGET" == production && "$GITHUB_REF" == refs/heads/main ]]
+          git merge-base --is-ancestor "$RELEASE_EXPECTED_SOURCE" HEAD
+          changes="$(git diff --name-only "$RELEASE_EXPECTED_SOURCE" HEAD)"
+          [[ "$changes" == 
+        if: success()
+        with:
+          name: deployment-record
+          path: deployment/release-*.json
+.github/workflows/deploy.yml\nscripts/deploy.ts' ]]
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          export RELEASE_MUTATION_MARKER="$work/deployment-attempt"
+          bun scripts/deploy.ts production
+          VERIFY_RELEASE=1 bun scripts/release-window.ts resume
       - uses: actions/upload-artifact@v7.0.2
         if: success()
         with:
