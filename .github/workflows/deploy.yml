@@ -56,12 +56,8 @@ jobs:
           [[ "$EMDASH_RECOVERY_UPLOAD" == 49977202963 && "$RELEASE_TARGET" == production && "$GITHUB_REF" == refs/heads/main ]]
           git merge-base --is-ancestor "$RELEASE_EXPECTED_SOURCE" HEAD
           changes="$(git diff --name-only "$RELEASE_EXPECTED_SOURCE" HEAD)"
-          [[ "$changes" == 
-        if: success()
-        with:
-          name: deployment-record
-          path: deployment/release-*.json
-.github/workflows/deploy.yml\nscripts/deploy.ts' ]]
+          expected="$(printf '%s\n' .github/workflows/deploy.yml scripts/deploy.ts)"
+          [[ "$changes" == "$expected" ]]
           umask 077
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
