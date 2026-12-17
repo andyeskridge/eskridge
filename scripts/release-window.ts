@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFile, writeFile } from "node:fs/promises";
 import { verifyEmptyMedia } from "./backup-preflight";
 import { cfApi, loadResources, type Resources } from "./cloudflare";
@@ -74,7 +75,7 @@ async function requireNoEncryptedSettings(resources: Resources): Promise<void> {
 
 async function putSecret(
   resources: Resources,
-  name: "SITE_READ_ONLY" | "EMDASH_ENCRYPTION_KEY",
+  name: "SITE_READ_ONLY",
   text: string,
 ) {
   try {
@@ -88,6 +89,48 @@ async function putSecret(
     // Never let an API error echo a submitted credential into CI logs.
     throw new Error(`Cloudflare did not confirm the ${name} update.`);
   }
+}
+
+async function applyEscrow(
+  resources: Resources,
+  key: string,
+  paused: string,
+): Promise<string> {
+  const tag = `emdash-escrow-${randomUUID()}`;
+  try {
+    // An identical value alone may not create a version. Tag the update
+    // so we can pin the exact serving version that acknowledged it.
+    const result = await cfApi<
+      Record<string, { name?: string; type?: string }>
+    >(
+      resources.accountId,
+      `/workers/scripts/${resources.worker}/secrets-bulk`,
+      "PATCH",
+      {
+        secrets: {
+          EMDASH_ENCRYPTION_KEY: {
+            name: "EMDASH_ENCRYPTION_KEY",
+            type: "secret_text",
+            text: key,
+          },
+        },
+        version_tags: { "workers/tag": tag },
+      },
+    );
+    if (result?.EMDASH_ENCRYPTION_KEY?.type !== "secret_text")
+      throw new Error("Missing escrow binding metadata.");
+  } catch {
+    // Do not let an API error echo a submitted credential into CI logs.
+    throw new Error("Cloudflare did not confirm the escrow secret update.");
+  }
+  const version = await waitForNewVersion(resources, paused);
+  const metadata = await cfApi<{ annotations?: Record<string, string> }>(
+    resources.accountId,
+    `/workers/scripts/${resources.worker}/versions/${version}`,
+  );
+  if (metadata.annotations?.["workers/tag"] !== tag)
+    throw new Error("The serving Worker does not match the escrow update.");
+  return version;
 }
 
 if (
@@ -132,9 +175,12 @@ if (process.argv[2] === "resume") {
   const paused = await waitForNewVersion(resources, expected);
   await waitForHealth(resources, true);
   await requireNoEncryptedSettings(resources);
-  await putSecret(resources, "EMDASH_ENCRYPTION_KEY", key);
+  if ((await workerVersion(resources)) !== paused)
+    throw new Error("The paused Worker changed before the escrow update.");
+  const version = await applyEscrow(resources, key, paused);
   await waitForHealth(resources, true);
-  const version = await waitForNewVersion(resources, paused);
+  if ((await workerVersion(resources)) !== version)
+    throw new Error("The paused Worker changed before the backup.");
   await appendFile(output, `worker_version=${version}\n`);
   console.log("Read-only Worker verified; the replacement key was accepted.");
 } else {
