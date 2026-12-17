@@ -74,7 +74,7 @@ async function requireNoEncryptedSettings(resources: Resources): Promise<void> {
 
 async function putSecret(
   resources: Resources,
-  name: "SITE_READ_ONLY" | "EMDASH_ENCRYPTION_KEY",
+  name: "SITE_READ_ONLY",
   text: string,
 ) {
   try {
@@ -87,6 +87,41 @@ async function putSecret(
   } catch {
     // Never let an API error echo a submitted credential into CI logs.
     throw new Error(`Cloudflare did not confirm the ${name} update.`);
+  }
+}
+
+async function pauseWithEscrow(resources: Resources, key: string) {
+  try {
+    const secrets = await cfApi<
+      Record<string, { name?: string; type?: string }>
+    >(
+      resources.accountId,
+      `/workers/scripts/${resources.worker}/secrets-bulk`,
+      "PATCH",
+      {
+        secrets: {
+          SITE_READ_ONLY: {
+            name: "SITE_READ_ONLY",
+            type: "secret_text",
+            text: "1",
+          },
+          EMDASH_ENCRYPTION_KEY: {
+            name: "EMDASH_ENCRYPTION_KEY",
+            type: "secret_text",
+            text: key,
+          },
+        },
+      },
+    );
+    return (
+      secrets?.SITE_READ_ONLY?.type === "secret_text" &&
+      secrets?.EMDASH_ENCRYPTION_KEY?.type === "secret_text"
+    );
+  } catch {
+    // Do not let an API error echo a submitted credential into CI logs.
+    throw new Error(
+      "Cloudflare did not confirm the atomic pause and escrow update.",
+    );
   }
 }
 
@@ -128,13 +163,15 @@ if (process.argv[2] === "resume") {
     );
   // Mark the attempt before the API call so a lost response still triggers cleanup.
   await writeFile(marker, "attempted\n", { flag: "wx", mode: 0o600 });
-  await putSecret(resources, "SITE_READ_ONLY", "1");
-  const paused = await waitForNewVersion(resources, expected);
+  // Apply both bindings in a single version, even when the escrow key is
+  // unchanged. An identical, separate key write may not create a version.
+  if (!(await pauseWithEscrow(resources, key)))
+    throw new Error("Cloudflare did not confirm both secret bindings.");
+  const version = await waitForNewVersion(resources, expected);
   await waitForHealth(resources, true);
   await requireNoEncryptedSettings(resources);
-  await putSecret(resources, "EMDASH_ENCRYPTION_KEY", key);
-  await waitForHealth(resources, true);
-  const version = await waitForNewVersion(resources, paused);
+  if ((await workerVersion(resources)) !== version)
+    throw new Error("The paused Worker changed before the backup.");
   await appendFile(output, `worker_version=${version}\n`);
   console.log("Read-only Worker verified; the replacement key was accepted.");
 } else {
