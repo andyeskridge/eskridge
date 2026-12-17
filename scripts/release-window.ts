@@ -97,38 +97,57 @@ async function applyEscrow(
   paused: string,
 ): Promise<string> {
   const tag = `emdash-escrow-${randomUUID()}`;
+  const latestPath = `/workers/workers/${resources.worker}/versions/latest`;
+  const latest = await cfApi<{ id?: string }>(resources.accountId, latestPath);
+  if (latest.id !== paused || (await workerVersion(resources)) !== paused)
+    throw new Error("The latest Worker is not the pinned paused version.");
+
+  let updated: { id?: string };
   try {
-    // An identical value alone may not create a version. Tag the update
-    // so we can pin the exact serving version that acknowledged it.
-    const result = await cfApi<
-      Record<string, { name?: string; type?: string }>
-    >(
+    // The versions API returns the ID of this exact patch, even for an
+    // unchanged secret. The legacy secrets endpoint may omit the tag.
+    updated = await cfApi(
       resources.accountId,
-      `/workers/scripts/${resources.worker}/secrets-bulk`,
+      `${latestPath}?deploy=true`,
       "PATCH",
       {
-        secrets: {
-          EMDASH_ENCRYPTION_KEY: {
-            name: "EMDASH_ENCRYPTION_KEY",
-            type: "secret_text",
-            text: key,
-          },
+        env: {
+          EMDASH_ENCRYPTION_KEY: { type: "secret_text", text: key },
         },
-        version_tags: { "workers/tag": tag },
+        annotations: { "workers/tag": tag },
       },
+      "application/merge-patch+json",
     );
-    if (result?.EMDASH_ENCRYPTION_KEY?.type !== "secret_text")
-      throw new Error("Missing escrow binding metadata.");
   } catch {
     // Do not let an API error echo a submitted credential into CI logs.
-    throw new Error("Cloudflare did not confirm the escrow secret update.");
+    throw new Error("Cloudflare did not confirm the escrow version update.");
   }
+  if (
+    !updated?.id ||
+    updated.id === paused ||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(updated.id)
+  )
+    throw new Error("Cloudflare did not return a new escrow Worker version.");
+
   const version = await waitForNewVersion(resources, paused);
-  const metadata = await cfApi<{ annotations?: Record<string, string> }>(
+  if (version !== updated.id)
+    throw new Error("An unexpected Worker is serving after the escrow update.");
+  const metadata = await cfApi<{
+    annotations?: Record<string, string>;
+    resources?: { bindings?: { name: string; type: string }[] };
+  }>(
     resources.accountId,
     `/workers/scripts/${resources.worker}/versions/${version}`,
   );
-  if (metadata.annotations?.["workers/tag"] !== tag)
+  const bindings = metadata.resources?.bindings ?? [];
+  if (
+    metadata.annotations?.["workers/tag"] !== tag ||
+    !["EMDASH_ENCRYPTION_KEY", "SITE_READ_ONLY"].every((name) =>
+      bindings.some(
+        (binding) => binding.name === name && binding.type === "secret_text",
+      ),
+    )
+  )
     throw new Error("The serving Worker does not match the escrow update.");
   return version;
 }

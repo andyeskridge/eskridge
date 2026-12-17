@@ -41,6 +41,7 @@ export async function cfApi<T>(
   path: string,
   method = "GET",
   body?: unknown,
+  contentType = "application/json",
 ): Promise<T> {
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!token)
@@ -53,7 +54,7 @@ export async function cfApi<T>(
       method,
       headers: {
         Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
+        "Content-Type": contentType,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(30000),
