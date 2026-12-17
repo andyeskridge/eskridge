@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFile, writeFile } from "node:fs/promises";
 import { verifyEmptyMedia } from "./backup-preflight";
 import { cfApi, loadResources, type Resources } from "./cloudflare";
@@ -90,9 +91,16 @@ async function putSecret(
   }
 }
 
-async function pauseWithEscrow(resources: Resources, key: string) {
+async function applyEscrow(
+  resources: Resources,
+  key: string,
+  paused: string,
+): Promise<string> {
+  const tag = `emdash-escrow-${randomUUID()}`;
   try {
-    const secrets = await cfApi<
+    // An identical value alone may not create a version. Tag the update
+    // so we can pin the exact serving version that acknowledged it.
+    const result = await cfApi<
       Record<string, { name?: string; type?: string }>
     >(
       resources.accountId,
@@ -100,29 +108,29 @@ async function pauseWithEscrow(resources: Resources, key: string) {
       "PATCH",
       {
         secrets: {
-          SITE_READ_ONLY: {
-            name: "SITE_READ_ONLY",
-            type: "secret_text",
-            text: "1",
-          },
           EMDASH_ENCRYPTION_KEY: {
             name: "EMDASH_ENCRYPTION_KEY",
             type: "secret_text",
             text: key,
           },
         },
+        version_tags: { "workers/tag": tag },
       },
     );
-    return (
-      secrets?.SITE_READ_ONLY?.type === "secret_text" &&
-      secrets?.EMDASH_ENCRYPTION_KEY?.type === "secret_text"
-    );
+    if (result?.EMDASH_ENCRYPTION_KEY?.type !== "secret_text")
+      throw new Error("Missing escrow binding metadata.");
   } catch {
     // Do not let an API error echo a submitted credential into CI logs.
-    throw new Error(
-      "Cloudflare did not confirm the atomic pause and escrow update.",
-    );
+    throw new Error("Cloudflare did not confirm the escrow secret update.");
   }
+  const version = await waitForNewVersion(resources, paused);
+  const metadata = await cfApi<{ annotations?: Record<string, string> }>(
+    resources.accountId,
+    `/workers/scripts/${resources.worker}/versions/${version}`,
+  );
+  if (metadata.annotations?.["workers/tag"] !== tag)
+    throw new Error("The serving Worker does not match the escrow update.");
+  return version;
 }
 
 if (
@@ -163,13 +171,14 @@ if (process.argv[2] === "resume") {
     );
   // Mark the attempt before the API call so a lost response still triggers cleanup.
   await writeFile(marker, "attempted\n", { flag: "wx", mode: 0o600 });
-  // Apply both bindings in a single version, even when the escrow key is
-  // unchanged. An identical, separate key write may not create a version.
-  if (!(await pauseWithEscrow(resources, key)))
-    throw new Error("Cloudflare did not confirm both secret bindings.");
-  const version = await waitForNewVersion(resources, expected);
+  await putSecret(resources, "SITE_READ_ONLY", "1");
+  const paused = await waitForNewVersion(resources, expected);
   await waitForHealth(resources, true);
   await requireNoEncryptedSettings(resources);
+  if ((await workerVersion(resources)) !== paused)
+    throw new Error("The paused Worker changed before the escrow update.");
+  const version = await applyEscrow(resources, key, paused);
+  await waitForHealth(resources, true);
   if ((await workerVersion(resources)) !== version)
     throw new Error("The paused Worker changed before the backup.");
   await appendFile(output, `worker_version=${version}\n`);
