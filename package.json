@@ -69,7 +69,7 @@
   ],
   "overrides": {
     "@cloudflare/vite-plugin": "2.2.0",
-    "baseline-browser-mapping": "2.11.45",
+    "baseline-browser-mapping": "2.11.46",
     "body-parser": "2.4.0",
     "browserslist": "4.29.6",
     "css-what": "8.1.0",
