@@ -8,8 +8,8 @@
         "@astrojs/cloudflare": "15.0.0",
         "@astrojs/react": "7.1.11",
         "@emdash-cms/cloudflare": "1.8.0",
-        "@fontsource-variable/inter": "6.0.0",
-        "@fontsource-variable/source-serif-4": "6.0.0",
+        "@fontsource-variable/inter": "6.0.1",
+        "@fontsource-variable/source-serif-4": "6.0.1",
         "astro": "7.5.3",
         "emdash": "1.8.0",
         "picomatch": "4.0.7",
@@ -422,9 +422,9 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.13", "", {}, "sha512-5dSoJ3TQsGLtUbvINWs/cpQv8VIzMF7s3axJYsYdhE7D8CFVwT60c3RTEuXZVCmwlIp36dqaeBQ5mvy4c0A2jg=="],
 
-    "@fontsource-variable/inter": ["@fontsource-variable/inter@6.0.0", "", {}, "sha512-sMmOXLk3u91uicB3uoUosbHxmCsVDkUmoLLWerjtW84E7GM7+l7UWnL88QpLGBu+Q+LSVGRUAke1POLzaTCFng=="],
+    "@fontsource-variable/inter": ["@fontsource-variable/inter@6.0.1", "", {}, "sha512-VFakf7imBMTVCdtuReS2pq/Bg7oD+aN6iEl50LgA9Xtw8+IiI94JDRfTNhzbtSrOB5a30GddSB0xLOxqvaa8Hw=="],
 
-    "@fontsource-variable/source-serif-4": ["@fontsource-variable/source-serif-4@6.0.0", "", {}, "sha512-i6JxhZAlKfcba3twICp/GYWIBB5Yg+0CipG0hugNdfsvAdSJe17LDbo8HGSpqJKQeV9MiGxlt7W6DvQq70OaBg=="],
+    "@fontsource-variable/source-serif-4": ["@fontsource-variable/source-serif-4@6.0.1", "", {}, "sha512-+LXvXcLgNWzHAucVg1A5Xf8v0Spq46JuVbHgyUxX6nisf1rdz2oFjdLKznTJWewmmV8D8qF6Hf+mAJVNA7b4eQ=="],
 
     "@hono/node-server": ["@hono/node-server@2.1.13", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw=="],
 
