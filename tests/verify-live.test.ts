@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
+import assert from "node:assert/strict";
 import type { cfApi, Resources } from "../scripts/cloudflare";
 import { verifyLive } from "../scripts/verify-live";
 
@@ -25,7 +25,10 @@ function fixture(
 ) {
   const submissions: { id: string; token?: string; parentId: string }[] = [];
   const queries: string[] = [];
-  const request = (async (input: string | URL | Request, init?: RequestInit) => {
+  const request = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     const url = new URL(String(input));
     if (url.pathname === "/health.json")
       return Response.json({
