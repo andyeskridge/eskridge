@@ -115,9 +115,12 @@ try {
     entry,
     "Run browser acceptance to initialize isolated fixtures first.",
   );
+  // Keep the disposable fixture commentable even when its seed date ages out.
   await db
-    .prepare("UPDATE ec_posts SET status = 'published' WHERE id = ?")
-    .bind(entry.id)
+    .prepare(
+      "UPDATE ec_posts SET status = 'published', published_at = ? WHERE id = ?",
+    )
+    .bind(new Date().toISOString(), entry.id)
     .run();
   await db.prepare("DELETE FROM _emdash_rate_limits").run();
   const count = async () =>
